@@ -1,6 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BrainCircuit, BriefcaseBusiness, ChevronRight, Command, Cpu, Gauge, Globe, Mail, Mic, Network, Plus, Radio, Send, Settings2, ShieldCheck, Sparkles, Terminal, Workflow } from 'lucide-react';
-import CoreVisual from './components/CoreVisual.jsx';
+import {
+  Activity,
+  BrainCircuit,
+  BriefcaseBusiness,
+  ChevronRight,
+  Command,
+  Gauge,
+  Globe,
+  Mail,
+  Menu,
+  MessageSquare,
+  Mic,
+  Network,
+  Plus,
+  Send,
+  Settings2,
+  ShieldAlert,
+  Square,
+  Workflow,
+  X,
+  Zap
+} from 'lucide-react';
+import CoreVisual3D from './components/CoreVisual3D.jsx';
 import MissionPlanner from './components/MissionPlanner.jsx';
 import VoicePanel from './components/VoicePanel.jsx';
 import ModuleForge from './components/ModuleForge.jsx';
@@ -12,9 +33,11 @@ import MemoryCore from './components/MemoryCore.jsx';
 import SystemMonitor from './components/SystemMonitor.jsx';
 import SettingsPanel from './components/SettingsPanel.jsx';
 import MarkdownMessage from './components/MarkdownMessage.jsx';
+import ApprovalModal from './components/ApprovalModal.jsx';
 import { useUltronVoice } from './hooks/useUltronVoice.js';
 
 const API = 'http://127.0.0.1:4100/api';
+
 const nav = [
   { label: 'Central Intelligence', icon: Command, id: 'overview' },
   { label: 'Mission Control', icon: Workflow, id: 'missions' },
@@ -29,28 +52,68 @@ const nav = [
   { label: 'Settings', icon: Settings2, id: 'settings' }
 ];
 
+const CORE_STATE_TABS = [
+  { id: 'idle', label: 'IDLE' },
+  { id: 'listening', label: 'LISTENING' },
+  { id: 'thinking', label: 'THINKING' },
+  { id: 'speaking', label: 'SPEAKING' },
+  { id: 'executing', label: 'EXECUTING' },
+  { id: 'error', label: 'ERROR' }
+];
+
+const STATE_CAPTIONS = {
+  idle: 'STANDING BY FOR OPERATOR DIRECTIVE',
+  wake_detected: 'WAKE SIGNAL CONFIRMED',
+  listening: 'CAPTURING SPOKEN AUDIO',
+  processing: 'TRANSCRIBING LOCAL AUDIO',
+  thinking: 'REASONING OVER LOCAL CONTEXT',
+  speaking: 'SYNTHESIZING OFFLINE SPEECH',
+  executing: 'EXECUTING LOCAL OPERATION',
+  awaiting_approval: 'OPERATOR AUTHORIZATION REQUIRED',
+  error: 'SYSTEM FAULT DETECTED'
+};
+
+const RISKY_COMMAND_RE = /\b(delete|remove|wipe|erase|purge|send|submit|run\s+command|execute\s+command|powershell|cmd|shell)\b/i;
+
 export default function App() {
   const [overview, setOverview] = useState(null);
   const [metrics, setMetrics] = useState(null);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [backendApprovals, setBackendApprovals] = useState([]);
+  const [dismissedApprovalIds, setDismissedApprovalIds] = useState(() => new Set());
+  const [pendingRiskyAction, setPendingRiskyAction] = useState(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+
   const [serviceStatus, setServiceStatus] = useState(null);
+  const [lowPowerMode, setLowPowerMode] = useState(false);
   const [active, setActive] = useState('overview');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [statePreview, setStatePreview] = useState(null);
+
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [stopNotice, setStopNotice] = useState('');
   const [apiState, setApiState] = useState('CONNECTING');
   const voice = useUltronVoice({ apiBase: API, sessionId: 'default' });
 
   async function refresh() {
     try {
-      const [ovR, mR, apR] = await Promise.all([
+      const [ovR, mR, apR, setR] = await Promise.all([
         fetch(`${API}/overview`),
         fetch(`${API}/system/metrics`),
-        fetch(`${API}/outreach/approvals?status=PENDING`)
+        fetch(`${API}/system/approvals`),
+        fetch(`${API}/system/settings`)
       ]);
-      if (!ovR.ok) throw new Error();
+      if (!ovR.ok) throw new Error('overview');
       setOverview(await ovR.json());
       if (mR.ok) setMetrics((await mR.json()).metrics || null);
-      if (apR.ok) setPendingApprovals(((await apR.json()).approvals || []).length);
+      if (apR.ok) setBackendApprovals((await apR.json()).approvals || []);
+      if (setR.ok) {
+        const sData = await setR.json();
+        if (typeof sData.settings?.lowPowerMode === 'boolean') {
+          setLowPowerMode(sData.settings.lowPowerMode);
+        }
+      }
       if (window.ultronDesktop?.getServiceStatus) {
         setServiceStatus(await window.ultronDesktop.getServiceStatus());
       }
@@ -59,7 +122,12 @@ export default function App() {
       setApiState('API OFFLINE');
     }
   }
-  useEffect(() => { refresh(); const timer = setInterval(refresh, 5000); return () => clearInterval(timer); }, []);
+
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Tray & Electron desktop shell event wiring
   useEffect(() => {
@@ -68,6 +136,7 @@ export default function App() {
       if (!payload) return;
       if (payload.type === 'navigate' && payload.tab) {
         setActive(payload.tab);
+        setDrawerOpen(false);
       } else if (payload.type === 'services:status') {
         setServiceStatus(payload.services || null);
       } else if (payload.type === 'voice:command') {
@@ -79,14 +148,18 @@ export default function App() {
     });
   }, [voice]);
 
-  // Keyboard shortcuts: Ctrl+1..9 tabs, Ctrl+M mute mic, Ctrl+Shift+V toggle mic
+  // Keyboard shortcuts: Esc closes drawer, Ctrl+1..9 tabs, Ctrl+M mute mic, Ctrl+Shift+V toggle mic
   useEffect(() => {
     const onKeyDown = e => {
-      if (e.ctrlKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+        setTranscriptOpen(false);
+      } else if (e.ctrlKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
         if (nav[idx]) {
           e.preventDefault();
           setActive(nav[idx].id);
+          setDrawerOpen(false);
         }
       } else if (e.ctrlKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
@@ -101,63 +174,455 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [voice]);
 
-  async function sendMessage(event) {
-    event.preventDefault(); const text = message.trim(); if (!text || busy) return;
-    setMessage(''); setBusy(true);
-    try { await voice.sendTypedMessage(text); }
-    finally { setBusy(false); refresh(); }
+  async function dispatchDirective(text) {
+    setBusy(true);
+    setStatePreview(null);
+    setStopNotice('');
+    try {
+      await voice.sendTypedMessage(text);
+    } finally {
+      setBusy(false);
+      refresh();
+    }
   }
 
-  const messages = voice.threadMessages.length > 0
-    ? voice.threadMessages.map(m => ({ role: m.role, text: m.content }))
-    : [{ role: 'assistant', text: 'Systems initialized. I am ULTRON. My local interface is online; speak or type below.' }];
-  const displayMessages = voice.streamingReply
-    ? [...messages, { role: 'assistant', text: voice.streamingReply }]
-    : messages;
+  async function sendMessage(event) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text || busy) return;
+    setMessage('');
+
+    if (RISKY_COMMAND_RE.test(text)) {
+      setPendingRiskyAction({
+        kind: 'COMMAND_CONFIRM',
+        title: 'Confirm Sensitive Directive',
+        detail: text,
+        source: 'DIRECTIVE INPUT',
+        createdAt: new Date().toISOString()
+      });
+      return;
+    }
+
+    await dispatchDirective(text);
+  }
+
+  async function handleStopAll() {
+    setBusy(false);
+    setPendingRiskyAction(null);
+    setStatePreview(null);
+    voice.interruptNow();
+    if (voice.micActive) {
+      voice.stopMicrophone();
+    }
+    try {
+      const res = await fetch(`${API}/system/stop-all`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.stopped) {
+        setStopNotice(
+          `HALTED · ${data.stopped.plansCancelled} plan(s), ${data.stopped.browserTasksCancelled} browser task(s)`
+        );
+      } else {
+        setStopNotice('HALTED LOCAL AUDIO & INPUT');
+      }
+    } catch {
+      setStopNotice('HALTED LOCAL VOICE · API UNREACHABLE');
+    }
+    refresh();
+  }
+
+  async function toggleLowPower() {
+    const nextVal = !lowPowerMode;
+    setLowPowerMode(nextVal);
+    try {
+      await fetch(`${API}/system/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lowPowerMode: nextVal })
+      });
+    } catch {
+      // Keep local override if backend offline
+    }
+  }
+
+  async function handleModalApprove(item) {
+    if (item.kind === 'COMMAND_CONFIRM') {
+      const cmd = item.detail;
+      setPendingRiskyAction(null);
+      await dispatchDirective(cmd);
+      return;
+    }
+
+    setApprovalBusy(true);
+    try {
+      await fetch(`${API}${item.approveEndpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item.approveBody || {})
+      });
+      await refresh();
+      setForceApprovalsModal(false);
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
+
+  async function handleModalDeny(item) {
+    if (item.kind === 'COMMAND_CONFIRM') {
+      setPendingRiskyAction(null);
+      setStopNotice('DENIED RISKY DIRECTIVE');
+      return;
+    }
+
+    setApprovalBusy(true);
+    try {
+      await fetch(`${API}${item.rejectEndpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item.rejectBody || {})
+      });
+      await refresh();
+      setForceApprovalsModal(false);
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
 
   const modules = overview?.modules || [];
-  const activity = overview?.activity || [];
   const enabledCount = modules.filter(m => m.enabled).length;
   const title = nav.find(n => n.id === active)?.label || 'Central Intelligence';
   const aiOnline = overview?.system?.state === 'ONLINE';
-  const activeModel = overview?.system?.model || 'qwen3:4b';
+  const activeModel = metrics?.ollama?.activeModel || overview?.system?.model || 'qwen3:4b';
   const runningTasks = metrics?.tasks?.totalRunning ?? 0;
 
-  let coreState = 'idle';
-  if (apiState === 'API OFFLINE' || voice.voiceError) coreState = 'error';
-  else if (voice.voiceState === 'WAKE_DETECTED') coreState = 'wake_detected';
-  else if (voice.voiceState === 'LISTENING') coreState = 'listening';
-  else if (voice.voiceState === 'PROCESSING') coreState = 'processing';
-  else if (voice.voiceState === 'SPEAKING') coreState = 'speaking';
-  else if (busy) coreState = 'thinking';
-  else if (pendingApprovals > 0) coreState = 'awaiting_approval';
-  else if (runningTasks > 0) coreState = 'executing';
+  let liveCoreState = 'idle';
+  if (apiState === 'API OFFLINE' || voice.voiceError) liveCoreState = 'error';
+  else if (voice.voiceState === 'WAKE_DETECTED') liveCoreState = 'wake_detected';
+  else if (voice.voiceState === 'LISTENING') liveCoreState = 'listening';
+  else if (voice.voiceState === 'PROCESSING') liveCoreState = 'processing';
+  else if (voice.voiceState === 'SPEAKING') liveCoreState = 'speaking';
+  else if (busy) liveCoreState = 'thinking';
+  else if (backendApprovals.length > 0 || pendingRiskyAction) liveCoreState = 'awaiting_approval';
+  else if (runningTasks > 0) liveCoreState = 'executing';
 
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><span /></div><div><div className="brand-name">ULTRON<span>_</span></div><div className="brand-sub">PERSONAL INTELLIGENCE</div></div></div>
-      <div className="side-label">OPERATIONS</div>
-      <nav>{nav.map(item => <button key={item.id} className={`nav-item ${active === item.id ? 'selected' : ''}`} onClick={() => setActive(item.id)}><item.icon size={17}/><span>{item.label}</span>{active === item.id && <ChevronRight size={14} className="nav-arrow"/>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="user-chip"><div className="user-avatar">U</div><div><strong>LOCAL OPERATOR</strong><small>Single-user instance</small></div><Settings2 size={16}/></div><div className="privacy-note"><ShieldCheck size={14}/> LOCAL-FIRST CONTROL</div></div>
-    </aside>
+  const effectiveState = statePreview || liveCoreState;
+  const activeTabHighlight =
+    effectiveState === 'wake_detected' ? 'listening'
+      : effectiveState === 'processing' ? 'thinking'
+        : effectiveState === 'awaiting_approval' ? 'executing'
+          : effectiveState;
 
-    <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">ULTRON <span>/</span> {title.toUpperCase()}</div><div className="top-status"><span className={`status-dot ${apiState === 'ONLINE' ? 'live' : ''}`}/><span>{apiState}</span><span className="top-divider"/><Cpu size={15}/><span>{activeModel}</span><span className="top-divider"/><span className="version">BUILD 0.2.0</span></div></header>
-      <div className="content">
-        <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line"/> PERSONAL AUTONOMOUS SYSTEM</div><h1>{active === 'overview' ? <>Good to see you, <em>Operator.</em></> : title}</h1><p className="subheading">{active === 'overview' ? 'Your intelligence workspace is standing by.' : `ULTRON ${title.toLowerCase()} workspace — local-first execution enabled.`}</p></div><div className="date-chip"><Radio size={14}/> LOCAL INSTANCE <b>01</b></div></section>
+  const messages = voice.threadMessages.length > 0
+    ? voice.threadMessages.map(m => ({ role: m.role, text: m.content }))
+    : [{ role: 'assistant', text: 'Local intelligence initialized. Speak "Ultron" or enter a directive.' }];
+  const displayMessages = voice.streamingReply
+    ? [...messages, { role: 'assistant', text: voice.streamingReply }]
+    : messages;
+  const latestAssistant = [...displayMessages].reverse().find(m => m.role === 'assistant');
 
-        {active === 'overview' ? <>
-          <section className="hero-grid">
-            <div className="core-panel panel"><div className="panel-heading"><span>01 / INTELLIGENCE CORE</span><span className="live-label"><i/> {aiOnline ? 'ONLINE' : 'STANDBY'}</span></div><CoreVisual state={coreState} micLevel={voice.micLevel} /><div className="core-footer"><div><small>COGNITIVE ENGINE</small><strong>{aiOnline ? 'OLLAMA LOCAL' : (overview?.system?.state || 'STANDBY')}</strong></div><div><small>EXECUTION MODE</small><strong>{serviceStatus?.voice?.status ? `VOICE: ${serviceStatus.voice.status}` : `${overview?.system?.mode || 'LOCAL'} / CONTROLLED`}</strong></div><div><small>ACTIVE MODULES</small><strong>{enabledCount.toString().padStart(2,'0')} / {modules.length.toString().padStart(2,'0')}</strong></div></div></div>
-            <div className="right-stack"><div className="metric-card panel"><div className="metric-icon"><Activity size={17}/></div><div className="metric-label">SYSTEM STATE</div><div className="metric-value">{apiState === 'ONLINE' ? 'OPERATIONAL' : 'OFFLINE'}</div><div className="metric-foot"><span className="tiny-dot"/> Local API connection</div></div><div className="metric-card panel"><div className="metric-icon"><Network size={17}/></div><div className="metric-label">MODULE NETWORK</div><div className="metric-value">{enabledCount}<small> / {modules.length}</small></div><div className="metric-foot">Dynamic runtime capabilities</div></div><div className="metric-card panel accent-card"><div className="metric-icon"><Sparkles size={17}/></div><div className="metric-label">AI MODEL</div><div className="metric-value">{activeModel}</div><div className="metric-foot">{aiOnline ? 'Connected to Ollama runtime' : 'Ollama standby / check System Monitor'}</div></div></div>
+  const captionHeadline = stopNotice
+    ? stopNotice
+    : effectiveState === 'idle' && latestAssistant?.text && voice.threadMessages.length > 0
+      ? latestAssistant.text.replace(/[#*`>_~]/g, '').replace(/\s+/g, ' ').slice(0, 88)
+      : (STATE_CAPTIONS[effectiveState] || STATE_CAPTIONS.idle);
+
+  const [forceApprovalsModal, setForceApprovalsModal] = useState(false);
+  const visibleBackendApproval = backendApprovals.find(a => !dismissedApprovalIds.has(a.id)) || null;
+  const activeApprovalItem =
+    pendingRiskyAction || ((active === 'overview' || forceApprovalsModal) ? visibleBackendApproval : null);
+
+  const cpuPct = metrics?.cpu?.usagePercent ?? 0;
+  const ramText = metrics?.ram ? `${metrics.ram.usedGb}/${metrics.ram.totalGb} GB` : 'MEASURING';
+  const vramText = metrics?.gpu?.available ? ` · VRAM ${metrics.gpu.vramUsedMb}/${metrics.gpu.vramTotalMb}M` : '';
+
+  const voiceReadout = voice.micMuted
+    ? 'MUTED'
+    : voice.micPaused
+      ? 'PAUSED'
+      : voice.voiceServiceStatus?.offlineReady
+        ? voice.voiceState
+        : (serviceStatus?.voice?.status || 'OFFLINE');
+
+  const wakeReadout = !voice.wakeWordEnabled
+    ? 'DISABLED'
+    : voice.voiceServiceStatus?.wakeword?.ready
+      ? '"ULTRON" ARMED'
+      : 'OFFLINE';
+
+  return (
+    <div className="museum-app">
+      {/* Top Header Strip */}
+      <header className="museum-topbar">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="museum-menu-btn"
+            onClick={() => setDrawerOpen(o => !o)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={drawerOpen}
+          >
+            <Menu size={15} />
+            <span>MENU</span>
+          </button>
+          <button
+            type="button"
+            className="local-core-mark"
+            onClick={() => {
+              setActive('overview');
+              setDrawerOpen(false);
+            }}
+          >
+            <span className={`core-dot ${apiState === 'ONLINE' ? 'online' : ''}`} />
+            <strong>LOCAL CORE</strong>
+          </button>
+          {active !== 'overview' && (
+            <span className="workspace-crumb">/ {title.toUpperCase()}</span>
+          )}
+        </div>
+
+        <div className="topbar-right">
+          {backendApprovals.length > 0 && (
+            <button
+              type="button"
+              className="approval-alert-pill"
+              onClick={() => {
+                setDismissedApprovalIds(new Set());
+                setForceApprovalsModal(true);
+              }}
+            >
+              <ShieldAlert size={13} />
+              <span>{backendApprovals.length} APPROVAL{backendApprovals.length > 1 ? 'S' : ''}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`power-toggle-btn ${lowPowerMode ? 'active' : ''}`}
+            onClick={toggleLowPower}
+            title="Throttle WebGL rendering to spare GPU/VRAM for Ollama"
+          >
+            <Zap size={12} />
+            <span>{lowPowerMode ? 'LOW POWER' : '60 FPS'}</span>
+          </button>
+          <div className="model-readout" title={aiOnline ? 'Ollama connected' : 'Ollama standby'}>
+            <span>{activeModel}</span>
+            <small>{aiOnline ? 'LIVE' : (overview?.system?.state || 'STANDBY')}</small>
+          </div>
+        </div>
+      </header>
+
+      {/* Hidden Side Menu Drawer (Reaches all 11 screens) */}
+      <div
+        className={`museum-drawer-overlay ${drawerOpen ? 'open' : ''}`}
+        aria-hidden={!drawerOpen}
+        onClick={() => setDrawerOpen(false)}
+      />
+      <aside className={`museum-drawer ${drawerOpen ? 'open' : ''}`} aria-hidden={!drawerOpen}>
+        <div className="drawer-head">
+          <span>DIRECTORY // MODULES</span>
+          <button type="button" className="museum-icon-btn" onClick={() => setDrawerOpen(false)} aria-label="Close navigation menu">
+            <X size={16} />
+          </button>
+        </div>
+        <nav className="drawer-nav">
+          {nav.map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`drawer-item ${active === item.id ? 'selected' : ''}`}
+              onClick={() => {
+                setActive(item.id);
+                setDrawerOpen(false);
+              }}
+            >
+              <span className="drawer-num">{String(idx + 1).padStart(2, '0')}</span>
+              <item.icon size={15} />
+              <span className="drawer-label">{item.label}</span>
+              <ChevronRight size={14} className="drawer-arrow" />
+            </button>
+          ))}
+        </nav>
+        <div className="drawer-foot">
+          <span>CTRL+1..9 NAVIGATE · CTRL+SHIFT+V MIC</span>
+        </div>
+      </aside>
+
+      {/* Primary Gallery Sculpture Screen OR Subscreen Workspace */}
+      {active === 'overview' ? (
+        <main className="museum-stage" aria-label="01 / INTELLIGENCE CORE">
+          <div className="backdrop-core-word" aria-hidden="true">CORE</div>
+
+          <div className="sculpture-centerpiece">
+            <CoreVisual3D
+              state={effectiveState}
+              micLevel={voice.micLevel}
+              playbackAnalyserRef={voice.playbackAnalyserRef}
+              lowPower={lowPowerMode}
+            />
+          </div>
+
+          {/* Bottom-Left: State, Large Caption, & Minimal Directive Controls */}
+          <section className="stage-hud-left">
+            <div className="state-kicker">
+              <span className={`kicker-dot ${effectiveState === 'error' ? 'fault' : ''}`} />
+              <span>01 / INTELLIGENCE CORE · {effectiveState.toUpperCase().replace(/_/g, ' ')}</span>
+              {statePreview && (
+                <button type="button" className="preview-reset-tag" onClick={() => setStatePreview(null)}>
+                  PREVIEW (RESET TO LIVE)
+                </button>
+              )}
+            </div>
+
+            <h1 className="stage-caption">{captionHeadline}</h1>
+
+            {transcriptOpen && (
+              <div className="museum-transcript-drawer">
+                <div className="transcript-head">
+                  <span>CONVERSATION LOG</span>
+                  <button type="button" className="museum-icon-btn" onClick={() => setTranscriptOpen(false)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="transcript-scroll">
+                  {displayMessages.slice(-8).map((m, i) => (
+                    <div className={`chat-line ${m.role}`} key={i}>
+                      <span className="chat-prefix">{m.role === 'assistant' ? 'ULTRON' : 'YOU'}</span>
+                      {m.role === 'assistant' ? <MarkdownMessage text={m.text} /> : <p>{m.text}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <form className="museum-command-bar" onSubmit={sendMessage}>
+              <input
+                value={message}
+                onChange={e => setMessage(e.target.value)}
+                placeholder='Enter directive or say "Ultron"...'
+                aria-label="Enter directive"
+              />
+              <button
+                type="button"
+                className={`museum-ctrl-btn ${voice.micActive ? 'mic-live' : ''}`}
+                title={voice.micActive ? 'Stop microphone' : 'Start wake word / mic'}
+                onClick={() => (voice.micActive ? voice.stopMicrophone() : voice.startMicrophone())}
+                aria-label="Toggle microphone"
+              >
+                <Mic size={15} />
+              </button>
+              <button
+                type="button"
+                className={`museum-ctrl-btn ${transcriptOpen ? 'active' : ''}`}
+                onClick={() => setTranscriptOpen(o => !o)}
+                title="Show conversation log"
+                aria-label="Toggle conversation log"
+              >
+                <MessageSquare size={15} />
+              </button>
+              <button type="submit" className="museum-send-btn" disabled={busy || !message.trim()} aria-label="Send command">
+                <Send size={14} />
+              </button>
+            </form>
           </section>
-          <section className="lower-grid"><div className="panel command-panel"><div className="panel-heading"><span>02 / DIRECTIVE INTERFACE</span><span className="muted-tag">VOICE: {voice.micMuted ? 'MUTED' : voice.micPaused ? 'PAUSED' : voice.voiceState} · {voice.micActive ? (voice.wakeWordEnabled ? 'WAKE "ULTRON" ON' : 'MIC ARMED') : 'TEXT COMMAND'}</span></div><div className="chat-window">{displayMessages.slice(-4).map((m,i)=><div className={`chat-line ${m.role}`} key={i}><span className="chat-prefix">{m.role === 'assistant' ? 'ULTRON' : 'YOU'}</span>{m.role === 'assistant' ? <MarkdownMessage text={m.text} /> : <p>{m.text}</p>}</div>)}</div><form className="command-form" onSubmit={sendMessage}><Terminal size={17}/><input value={message} onChange={e=>setMessage(e.target.value)} placeholder='Type a command or say "Ultron"...'/><button type="button" className={`mic-button ${voice.micActive ? 'mic-live' : ''}`} title={voice.micActive ? 'Stop microphone (Ctrl+Shift+V)' : 'Start wake word / mic (Ctrl+Shift+V)'} onClick={() => (voice.micActive ? voice.stopMicrophone() : voice.startMicrophone())}><Mic size={17}/></button><button className="send-button" disabled={busy || !message.trim()} aria-label="Send command"><Send size={16}/></button></form><div className="input-hint">CTRL+1..9 NAVIGATE <span>·</span> CTRL+SHIFT+V MIC <span>·</span> {voice.voiceServiceStatus?.offlineReady ? 'OFFLINE VOICE + WAKE WORD READY' : 'LOCAL OLLAMA CORE'}</div></div>
-            <div className="panel activity-panel"><div className="panel-heading"><span>03 / SYSTEM ACTIVITY</span><span className="muted-tag">LIVE FEED</span></div><div className="activity-list">{activity.length ? activity.map(item=><div className="activity-item" key={item.id}><span className={`activity-marker ${item.type}`}/><div><p>{item.message}</p><small>{new Date(item.time).toLocaleTimeString()}</small></div></div>) : <div className="empty-state">Awaiting system events.</div>}</div><button className="text-button" onClick={refresh}>REFRESH FEED <ChevronRight size={13}/></button></div></section>
-        </> : active === 'voice' ? <VoicePanel voice={voice} /> : active === 'missions' ? <MissionPlanner apiBase={API} /> : active === 'agents' ? <AgentNetwork apiBase={API} /> : active === 'browser' ? <BrowserOperator apiBase={API} /> : active === 'jobs' ? <JobIntelligence apiBase={API} /> : active === 'email' ? <CommunicationsCenter apiBase={API} /> : active === 'memory' ? <MemoryCore apiBase={API} /> : active === 'modules' ? <ModuleForge apiBase={API} /> : active === 'system' ? <SystemMonitor apiBase={API} /> : <SettingsPanel apiBase={API} />}
 
-        <section className="module-strip"><div className="strip-heading"><span>MODULE REGISTRY</span><span>{modules.length} REGISTERED</span></div><div className="module-grid">{modules.slice(0,5).map(m=><div className="module-tile" key={m.id}><span className={`module-state ${m.enabled?'on':''}`}/><div><strong>{m.name}</strong><small>{m.enabled?'CORE ACTIVE':'PLANNED MODULE'}</small></div><span className="module-arrow">↗</span></div>)}</div></section>
-        <footer className="footer"><span>ULTRON PERSONAL AI <b>·</b> LOCAL-FIRST ARCHITECTURE</span><span>INTELLIGENCE IS A PROCESS.</span></footer>
-      </div>
-    </main>
-  </div>;
+          {/* Bottom-Right: Thin Ruled Real Data Rows */}
+          <aside className="stage-hud-right" aria-label="Live system telemetry summary">
+            <div className="ruled-row" onClick={() => setActive('voice')}>
+              <span className="ruled-key">VOICE</span>
+              <strong className="ruled-val">{voiceReadout}</strong>
+            </div>
+            <div className="ruled-row" onClick={() => setActive('voice')}>
+              <span className="ruled-key">WAKE WORD</span>
+              <strong className="ruled-val">{wakeReadout}</strong>
+            </div>
+            <div className="ruled-row" onClick={() => setActive('modules')}>
+              <span className="ruled-key">MODULES</span>
+              <strong className="ruled-val">{enabledCount.toString().padStart(2, '0')} / {modules.length.toString().padStart(2, '0')} ACTIVE</strong>
+            </div>
+            <div className="ruled-row" onClick={() => setActive('system')}>
+              <span className="ruled-key">SYSTEM</span>
+              <strong className="ruled-val">CPU {cpuPct}% · {ramText}{vramText}</strong>
+            </div>
+          </aside>
+        </main>
+      ) : (
+        <main className="museum-workspace">
+          <div className="workspace-header-bar">
+            <div>
+              <span className="workspace-kicker">SUBSYSTEM VIEW</span>
+              <h1 className="workspace-title">{title.toUpperCase()}</h1>
+            </div>
+            <button type="button" className="outline-button compact-btn" onClick={() => setActive('overview')}>
+              ← BACK TO CORE
+            </button>
+          </div>
+          <div className="workspace-body">
+            {active === 'voice' ? <VoicePanel voice={voice} />
+              : active === 'missions' ? <MissionPlanner apiBase={API} />
+                : active === 'agents' ? <AgentNetwork apiBase={API} />
+                  : active === 'browser' ? <BrowserOperator apiBase={API} />
+                    : active === 'jobs' ? <JobIntelligence apiBase={API} />
+                      : active === 'email' ? <CommunicationsCenter apiBase={API} />
+                        : active === 'memory' ? <MemoryCore apiBase={API} />
+                          : active === 'modules' ? <ModuleForge apiBase={API} />
+                            : active === 'system' ? <SystemMonitor apiBase={API} />
+                              : <SettingsPanel apiBase={API} />}
+          </div>
+        </main>
+      )}
+
+      {/* Bottom Bar: Current-State Tabs + Solid Red STOP ALL */}
+      <footer className="museum-bottombar">
+        <div className="state-tabs" role="tablist" aria-label="Core state tabs">
+          <button
+            type="button"
+            className={`state-tab ${statePreview === null ? 'live-sync' : ''}`}
+            onClick={() => {
+              setStatePreview(null);
+              if (active !== 'overview') setActive('overview');
+            }}
+          >
+            <Activity size={12} />
+            <span>LIVE</span>
+          </button>
+          {CORE_STATE_TABS.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTabHighlight === tab.id}
+              className={`state-tab ${activeTabHighlight === tab.id ? 'active' : ''}`}
+              onClick={() => {
+                if (active !== 'overview') setActive('overview');
+                setStatePreview(tab.id === statePreview ? null : tab.id);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <button type="button" className="stop-all-btn" onClick={handleStopAll}>
+          <Square size={13} fill="currentColor" />
+          <span>STOP ALL</span>
+        </button>
+      </footer>
+
+      <ApprovalModal
+        item={activeApprovalItem}
+        pendingCount={backendApprovals.length}
+        busy={approvalBusy}
+        onApprove={handleModalApprove}
+        onDeny={handleModalDeny}
+        onDismiss={
+          pendingRiskyAction
+            ? () => setPendingRiskyAction(null)
+            : () => {
+              setForceApprovalsModal(false);
+              if (visibleBackendApproval) {
+                setDismissedApprovalIds(prev => new Set([...prev, visibleBackendApproval.id]));
+              }
+            }
+        }
+      />
+    </div>
+  );
 }

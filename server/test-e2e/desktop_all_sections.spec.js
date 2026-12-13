@@ -128,46 +128,66 @@ test.describe('Phase 8 Full Dashboard, Ollama, Restart Persistence & Offline Mod
     try {
       await page.goto(clientServer.url);
 
-      // 1. Central Intelligence
-      await expect(page.getByText('01 / INTELLIGENCE CORE')).toBeVisible();
+      async function openSection(name) {
+        await page.getByLabel('Toggle navigation menu').click();
+        await page.getByRole('button', { name }).click();
+      }
 
-      // 2. Mission Control (includes Task Scheduler)
-      await page.getByRole('button', { name: 'Mission Control' }).click();
+      // 1. Central Intelligence (Museum CORE view + controls)
+      await expect(page.getByText(/01 \/ INTELLIGENCE CORE/)).toBeVisible();
+      await expect(page.getByText('LOCAL CORE')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'STOP ALL' })).toBeVisible();
+
+      // Low-Power mode persistence toggle & Approve / Deny popup on risky action
+      await page.getByRole('button', { name: '60 FPS' }).click();
+      await expect(page.getByRole('button', { name: 'LOW POWER' })).toBeVisible();
+      await page.getByPlaceholder('Enter directive or say "Ultron"...').fill('delete all session notes');
+      await page.getByRole('button', { name: 'Send command' }).click();
+      await expect(page.getByText('RISKY ACTION CONFIRMATION')).toBeVisible();
+      await page.getByRole('button', { name: 'DENY' }).click();
+      await expect(page.getByText('DENIED RISKY DIRECTIVE')).toBeVisible();
+
+      // Emergency STOP ALL endpoint via UI
+      await page.getByRole('button', { name: 'STOP ALL' }).click();
+      await expect(page.getByText(/HALTED/)).toBeVisible();
+
+      // 2. Mission Control (includes Task Scheduler via hidden side menu)
+      await openSection('Mission Control');
       await expect(page.getByText('AUTONOMOUS TASK SCHEDULER')).toBeVisible();
 
       // 3. Agent Network
-      await page.getByRole('button', { name: 'Agent Network' }).click();
+      await openSection('Agent Network');
       await expect(page.getByText('AGENT NETWORK // REGISTERED COGNITIVE & RUNTIME AGENTS')).toBeVisible();
 
       // 4. Browser Automation
-      await page.getByRole('button', { name: 'Browser Automation' }).click();
+      await openSection('Browser Automation');
       await expect(page.getByText('01 / OPENCLAW AUTONOMOUS BROWSER OPERATOR')).toBeVisible();
 
       // 5. Job Applications
-      await page.getByRole('button', { name: 'Job Applications' }).click();
+      await openSection('Job Applications');
       await expect(page.getByText('PHASE 7 // JOB INTELLIGENCE & APPLICATION AUTOMATION')).toBeVisible();
 
       // 6. Email Automation
-      await page.getByRole('button', { name: 'Email Automation' }).click();
+      await openSection('Email Automation');
       await expect(page.getByText('PHASE 7 // COMMUNICATIONS & COLD EMAIL AUTOMATION')).toBeVisible();
 
       // 7. Personal Memory (store a memory while network is disabled)
-      await page.getByRole('button', { name: 'Personal Memory' }).click();
+      await openSection('Personal Memory');
       await expect(page.getByText('PERSONAL MEMORY CORE // PERSISTENT SQLITE KNOWLEDGE STORE')).toBeVisible();
       await page.getByPlaceholder('Store a fact, skill, project note, or preference...').fill('Restart survival test fact: prefers Lisbon');
       await page.getByRole('button', { name: /REMEMBER/i }).click();
       await expect(page.getByText('Restart survival test fact: prefers Lisbon')).toBeVisible({ timeout: 10000 });
 
       // 8. Module Forge
-      await page.getByRole('button', { name: 'Module Forge' }).click();
+      await openSection('Module Forge');
       await expect(page.getByText(/MODULE FORGE/i).first()).toBeVisible();
 
       // 9. Voice Assistant
-      await page.getByRole('button', { name: 'Voice Assistant' }).click();
+      await openSection('Voice Assistant');
       await expect(page.getByText(/OFFLINE VOICE/i).first()).toBeVisible();
 
       // 10. System Monitor (live CPU, RAM, GPU/VRAM)
-      await page.getByRole('button', { name: 'System Monitor' }).click();
+      await openSection('System Monitor');
       await expect(page.getByText('SYSTEM MONITOR // LIVE HARDWARE & RUNTIME TELEMETRY')).toBeVisible();
       await expect(page.getByText('CPU USAGE', { exact: true })).toBeVisible();
       await expect(page.getByText('RAM USAGE', { exact: true })).toBeVisible();
@@ -175,7 +195,7 @@ test.describe('Phase 8 Full Dashboard, Ollama, Restart Persistence & Offline Mod
       await expect(page.getByText('VRAM USAGE', { exact: true })).toBeVisible();
 
       // 11. Settings (permissions, model selection, encrypted credential vault)
-      await page.getByRole('button', { name: 'Settings' }).click();
+      await openSection('Settings');
       await expect(page.getByText('SYSTEM SETTINGS // PERMISSIONS, MODEL, DESKTOP SHELL & ENCRYPTED VAULT')).toBeVisible();
       await page.getByPlaceholder('Enter secret value (write-only)').fill('secret-key-abc-999');
       await page.getByRole('button', { name: /ENCRYPT & SAVE/i }).click();
@@ -199,7 +219,7 @@ test.describe('Phase 8 Full Dashboard, Ollama, Restart Persistence & Offline Mod
       backendProc = launchBackend(backendEnv);
       await waitForReady(`${apiBase}/health`);
 
-      await page.getByRole('button', { name: 'Personal Memory' }).click();
+      await openSection('Personal Memory');
       await expect(page.getByText('Restart survival test fact: prefers Lisbon')).toBeVisible({ timeout: 10000 });
     } finally {
       await clientServer.close();

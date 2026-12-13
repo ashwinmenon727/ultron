@@ -328,6 +328,7 @@ test.describe('Phase 6 Autonomous Browser Agent (Playwright Test)', () => {
     const clientServer = await startStaticClientServer();
     try {
       await page.goto(clientServer.url);
+      await page.getByLabel('Toggle navigation menu').click();
       await page.getByRole('button', { name: 'Browser Automation' }).click();
 
       await expect(page.getByText('01 / OPENCLAW AUTONOMOUS BROWSER OPERATOR')).toBeVisible();

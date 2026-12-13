@@ -14,6 +14,7 @@ const ScheduleCreateSchema = z.object({
 
 export function createSystemRouter({
   prisma = null,
+  executor = null,
   agentRegistry = null,
   queueDispatcher = null,
   moduleManager = null,
@@ -48,7 +49,7 @@ export function createSystemRouter({
 
       const [auditLogs, planEvents, browserEvents, moduleLogs] = await Promise.all([
         prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit }),
-        prisma.planEvent.findMany({ orderBy: { createdAt: 'desc' }, take: limit }),
+        prisma.taskHistoryEvent.findMany({ orderBy: { createdAt: 'desc' }, take: limit }),
         prisma.browserEvent.findMany({ orderBy: { createdAt: 'desc' }, take: limit }),
         prisma.moduleAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit })
       ]);
@@ -78,8 +79,8 @@ export function createSystemRouter({
         ...moduleLogs.map(m => ({
           id: `module-${m.id}`,
           source: 'modules',
-          level: m.action,
-          message: `${m.moduleId}: ${m.detail || m.action}`,
+          level: m.eventType,
+          message: `${m.moduleId || 'core'}: ${m.message}`,
           time: m.createdAt
         }))
       ]
@@ -203,6 +204,117 @@ export function createSystemRouter({
     try {
       await taskScheduler.deleteSchedule(req.params.id);
       res.json({ ok: true, deleted: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // UNIFIED PENDING APPROVALS FEED (Plans, Browser, Outreach, Forge)
+  router.get('/approvals', async (_req, res, next) => {
+    if (!prisma) return res.json({ ok: true, approvals: [] });
+    try {
+      const [taskApps, browserApps, outreachApps, forgeApps] = await Promise.all([
+        prisma.taskApproval.findMany({ where: { status: 'PENDING' }, include: { plan: true, step: true }, orderBy: { createdAt: 'desc' } }),
+        prisma.browserApproval.findMany({ where: { status: 'PENDING' }, include: { task: true, action: true }, orderBy: { createdAt: 'desc' } }),
+        prisma.outreachApproval.findMany({ where: { status: 'PENDING' }, include: { application: { include: { jobPosting: true } }, emailMessage: true }, orderBy: { createdAt: 'desc' } }),
+        prisma.forgeProposal.findMany({ where: { status: 'AWAITING_APPROVAL' }, orderBy: { createdAt: 'desc' } })
+      ]);
+
+      const approvals = [
+        ...taskApps.map(a => ({
+          id: a.id,
+          source: 'PLAN',
+          title: a.step?.title || 'Task Step Approval',
+          detail: `${a.actionSummary}${a.plan?.objective ? ` — ${a.plan.objective}` : ''}`,
+          createdAt: a.createdAt,
+          approveEndpoint: `/plans/${a.planId}/approvals/${a.id}`,
+          approveBody: { decision: 'APPROVED', decidedBy: 'operator' },
+          rejectEndpoint: `/plans/${a.planId}/approvals/${a.id}`,
+          rejectBody: { decision: 'REJECTED', decidedBy: 'operator' }
+        })),
+        ...browserApps.map(a => ({
+          id: a.id,
+          source: 'BROWSER',
+          title: `${a.action?.actionType || 'Browser Action'} · ${a.category}`,
+          detail: `${a.reason} (${a.action?.target || a.task?.targetUrl || ''})`,
+          createdAt: a.createdAt,
+          approveEndpoint: `/browser/tasks/${a.taskId}/approvals/${a.id}`,
+          approveBody: { decision: 'APPROVED' },
+          rejectEndpoint: `/browser/tasks/${a.taskId}/approvals/${a.id}`,
+          rejectBody: { decision: 'REJECTED' }
+        })),
+        ...outreachApps.map(a => ({
+          id: a.id,
+          source: 'OUTREACH',
+          title: a.actionType === 'EMAIL_SEND' ? 'Send Cold Email' : 'Submit Job Application',
+          detail: a.reason,
+          createdAt: a.createdAt,
+          approveEndpoint: `/outreach/approvals/${a.id}/decision`,
+          approveBody: { decision: 'APPROVED' },
+          rejectEndpoint: `/outreach/approvals/${a.id}/decision`,
+          rejectBody: { decision: 'REJECTED' }
+        })),
+        ...forgeApps.map(a => ({
+          id: a.id,
+          source: 'FORGE',
+          title: 'Install & Activate Forged Module',
+          detail: a.prompt,
+          createdAt: a.createdAt,
+          approveEndpoint: `/forge/proposals/${a.id}/approve`,
+          approveBody: { activate: true },
+          rejectEndpoint: `/forge/proposals/${a.id}/reject`,
+          rejectBody: {}
+        }))
+      ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      res.json({ ok: true, approvals });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // EMERGENCY STOP ALL RUNNING TASKS (Plans, Browser Tasks)
+  router.post('/stop-all', async (_req, res, next) => {
+    try {
+      let plansCancelled = 0;
+      let browserTasksCancelled = 0;
+
+      if (prisma) {
+        const activePlans = await prisma.taskPlan.findMany({
+          where: { status: { in: ['PENDING', 'QUEUED', 'RUNNING', 'AWAITING_APPROVAL'] } },
+          select: { id: true }
+        });
+        for (const p of activePlans) {
+          if (executor) {
+            await executor.cancelPlan(p.id);
+          } else {
+            await prisma.taskPlan.update({ where: { id: p.id }, data: { status: 'CANCELLED', cancelRequested: true, completedAt: new Date() } });
+          }
+          plansCancelled += 1;
+        }
+
+        const activeBrowser = await prisma.browserTask.findMany({
+          where: { status: { in: ['PENDING', 'RUNNING', 'AWAITING_APPROVAL', 'PAUSED_CAPTCHA'] } },
+          select: { id: true }
+        });
+        for (const b of activeBrowser) {
+          if (browserManager) {
+            await browserManager.cancelTask(b.id);
+          } else {
+            await prisma.browserTask.update({ where: { id: b.id }, data: { status: 'CANCELLED', completedAt: new Date() } });
+          }
+          browserTasksCancelled += 1;
+        }
+      }
+
+      recordActivity?.('system', `STOP ALL executed: ${plansCancelled} plan(s) and ${browserTasksCancelled} browser task(s) cancelled.`);
+      res.json({
+        ok: true,
+        stopped: {
+          plansCancelled,
+          browserTasksCancelled
+        }
+      });
     } catch (error) {
       next(error);
     }
