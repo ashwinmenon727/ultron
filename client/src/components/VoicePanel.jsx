@@ -75,11 +75,11 @@ export default function VoicePanel({ voice }) {
     function draw() {
       const width = canvas.width;
       const height = canvas.height;
-      ctx.fillStyle = '#090909';
+      ctx.fillStyle = '#070605';
       ctx.fillRect(0, 0, width, height);
 
       // Center grid line
-      ctx.strokeStyle = '#2a1d1e';
+      ctx.strokeStyle = 'rgba(239, 232, 220, 0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, height / 2);
@@ -93,7 +93,7 @@ export default function VoicePanel({ voice }) {
 
       if (activeAnalyser && (micActive || voiceState === 'SPEAKING')) {
         activeAnalyser.getByteTimeDomainData(buffer);
-        ctx.strokeStyle = voiceState === 'SPEAKING' ? '#f5c56b' : '#e12b32';
+        ctx.strokeStyle = voiceState === 'SPEAKING' ? '#efe8dc' : '#ff4a24';
         ctx.lineWidth = 2;
         ctx.beginPath();
         const sliceWidth = width / buffer.length;
@@ -108,7 +108,7 @@ export default function VoicePanel({ voice }) {
         ctx.stroke();
       } else {
         // Standby flat pulse line
-        ctx.strokeStyle = '#5c2629';
+        ctx.strokeStyle = '#ff4a24';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(0, height / 2);

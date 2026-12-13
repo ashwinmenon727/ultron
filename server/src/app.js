@@ -214,6 +214,7 @@ export function createApp({
   // SYSTEM MONITOR, SCHEDULER, SETTINGS & ENCRYPTED CREDENTIALS (PHASE 8)
   app.use('/api/system', createSystemRouter({
     prisma,
+    executor,
     agentRegistry,
     queueDispatcher,
     moduleManager,

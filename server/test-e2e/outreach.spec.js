@@ -185,6 +185,7 @@ test.describe('Phase 7 Job Application & Cold Email E2E (Playwright)', () => {
     const clientServer = await startStaticClientServer();
     try {
       await page.goto(clientServer.url);
+      await page.getByLabel('Toggle navigation menu').click();
       await page.getByRole('button', { name: 'Job Applications' }).click();
 
       await expect(page.getByText('PHASE 7 // JOB INTELLIGENCE & APPLICATION AUTOMATION')).toBeVisible();
@@ -222,6 +223,7 @@ test.describe('Phase 7 Job Application & Cold Email E2E (Playwright)', () => {
       expect(mockSite.submissions[0].coverLetter).toContain('Ashwin Menon');
 
       // 5. Verify Email Automation tab opens cleanly
+      await page.getByLabel('Toggle navigation menu').click();
       await page.getByRole('button', { name: 'Email Automation' }).click();
       await expect(page.getByText('PHASE 7 // COMMUNICATIONS & COLD EMAIL AUTOMATION')).toBeVisible();
     } finally {

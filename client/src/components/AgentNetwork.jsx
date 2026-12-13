@@ -59,7 +59,7 @@ export default function AgentNetwork({ apiBase }) {
               <div key={agent.id || agent.name} className="step-card">
                 <div className="step-card-head">
                   <strong>
-                    <Bot size={13} style={{ verticalAlign: 'middle', marginRight: 6, color: '#ef4b51' }} />
+                    <Bot size={13} style={{ verticalAlign: 'middle', marginRight: 6, color: '#ff4a24' }} />
                     {agent.name}
                   </strong>
                   <span className="pill status-ok">READY</span>

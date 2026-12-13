@@ -20,6 +20,7 @@ export const SettingsUpdateSchema = z.object({
   launchAtStartup: z.boolean().optional(),
   minimizeToTray: z.boolean().optional(),
   desktopNotifications: z.boolean().optional(),
+  lowPowerMode: z.boolean().optional(),
   permissions: z.object({
     requireBrowserDomainApproval: z.boolean().optional(),
     requireJobSubmitApproval: z.boolean().optional(),
@@ -34,6 +35,7 @@ const DEFAULT_SETTINGS = {
   launchAtStartup: false,
   minimizeToTray: true,
   desktopNotifications: true,
+  lowPowerMode: false,
   permissions: {
     requireBrowserDomainApproval: true,
     requireJobSubmitApproval: true,

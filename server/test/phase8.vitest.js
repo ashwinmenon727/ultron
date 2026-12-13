@@ -372,4 +372,79 @@ describe('Phase 8 System Telemetry, Encrypted Vault, Scheduler & Offline Persist
     expect(gated.verified).toBe(false);
     expect(beforeSess).toBeTruthy();
   });
+
+  it('cancels active plans/browser tasks via STOP ALL, lists unified approvals, and persists lowPowerMode', async () => {
+    const settingsStore = new SettingsVaultStore({ settingsPath: ctx.settingsPath, vaultPath: ctx.vaultPath });
+    await settingsStore.init();
+
+    const plan = await prisma.taskPlan.create({
+      data: {
+        instruction: 'Run long test mission',
+        objective: 'Long mission',
+        intentType: 'RESEARCH',
+        complexity: 'COMPLEX',
+        executionMode: 'QUEUED',
+        status: 'RUNNING',
+        extractedInfoJson: '{}'
+      }
+    });
+    const bSess = await prisma.browserSession.create({
+      data: { name: 'Test Sess', profileDir: ctx.dir, status: 'ACTIVE', headless: true }
+    });
+    const bTask = await prisma.browserTask.create({
+      data: {
+        sessionId: bSess.id,
+        instruction: 'Open test',
+        targetUrl: 'https://example.com',
+        objective: 'Open test',
+        status: 'RUNNING',
+        planJson: '{}'
+      }
+    });
+    await prisma.forgeProposal.create({
+      data: {
+        prompt: 'Build test watcher',
+        status: 'AWAITING_APPROVAL',
+        manifestJson: '{}',
+        sourceCode: '',
+        testCode: '',
+        plainPermissionsJson: '[]'
+      }
+    });
+
+    const app = createApp({ memoryStore, prisma, settingsStore });
+    const srv = await new Promise(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const { port } = srv.address();
+
+      // Low-power setting persistence
+      const patchRes = await fetch(`http://127.0.0.1:${port}/api/system/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lowPowerMode: true })
+      });
+      expect(patchRes.status).toBe(200);
+      expect((await patchRes.json()).settings.lowPowerMode).toBe(true);
+
+      // Unified approvals feed
+      const appRes = await (await fetch(`http://127.0.0.1:${port}/api/system/approvals`)).json();
+      expect(appRes.ok).toBe(true);
+      expect(appRes.approvals.some(a => a.source === 'FORGE')).toBe(true);
+
+      // STOP ALL cancels running plans and browser tasks
+      const stopRes = await (await fetch(`http://127.0.0.1:${port}/api/system/stop-all`, { method: 'POST' })).json();
+      expect(stopRes.ok).toBe(true);
+      expect(stopRes.stopped.plansCancelled).toBe(1);
+      expect(stopRes.stopped.browserTasksCancelled).toBe(1);
+
+      const updatedPlan = await prisma.taskPlan.findUnique({ where: { id: plan.id } });
+      const updatedBrowser = await prisma.browserTask.findUnique({ where: { id: bTask.id } });
+      expect(updatedPlan.status).toBe('CANCELLED');
+      expect(updatedBrowser.status).toBe('CANCELLED');
+    } finally {
+      await new Promise(r => srv.close(r));
+    }
+  });
 });
