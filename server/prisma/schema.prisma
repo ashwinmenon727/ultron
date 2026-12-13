@@ -1,0 +1,550 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model TaskPlan {
+  id                  String             @id @default(uuid())
+  instruction         String
+  objective           String
+  intentType          String
+  complexity          String
+  executionMode       String
+  status              String             @default("PENDING")
+  extractedInfoJson   String
+  contextSnapshotJson String?
+  cancelRequested     Boolean            @default(false)
+  errorSummary        String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  startedAt           DateTime?
+  completedAt         DateTime?
+  steps               TaskStep[]
+  approvals           TaskApproval[]
+  history             TaskHistoryEvent[]
+}
+
+model TaskStep {
+  id               String             @id @default(uuid())
+  planId           String
+  stepKey          String
+  orderIndex       Int
+  title            String
+  description      String
+  taskType         String
+  agentId          String
+  executionMode    String
+  requiresApproval Boolean            @default(false)
+  maxAttempts      Int                @default(3)
+  attemptCount     Int                @default(0)
+  status           String             @default("PENDING")
+  inputJson        String
+  resultJson       String?
+  errorJson        String?
+  queueJobId       String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  startedAt        DateTime?
+  completedAt      DateTime?
+  plan             TaskPlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  dependencies     TaskDependency[]   @relation("DependentStep")
+  dependents       TaskDependency[]   @relation("PrerequisiteStep")
+  attempts         TaskAttempt[]
+  approvals        TaskApproval[]
+  history          TaskHistoryEvent[]
+
+  @@unique([planId, stepKey])
+  @@index([planId, orderIndex])
+}
+
+model TaskDependency {
+  id              String   @id @default(uuid())
+  stepId          String
+  dependsOnStepId String
+  step            TaskStep @relation("DependentStep", fields: [stepId], references: [id], onDelete: Cascade)
+  dependsOnStep   TaskStep @relation("PrerequisiteStep", fields: [dependsOnStepId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, dependsOnStepId])
+}
+
+model TaskAttempt {
+  id               String    @id @default(uuid())
+  stepId           String
+  attemptNumber    Int
+  status           String
+  workerMode       String
+  errorType        String?
+  errorMessage     String?
+  errorDetailsJson String?
+  outputJson       String?
+  startedAt        DateTime  @default(now())
+  finishedAt       DateTime?
+  step             TaskStep  @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@index([stepId, attemptNumber])
+}
+
+model TaskApproval {
+  id                 String    @id @default(uuid())
+  planId             String
+  stepId             String
+  actionSummary      String
+  payloadPreviewJson String
+  status             String    @default("PENDING")
+  decisionNote       String?
+  decidedBy          String?
+  createdAt          DateTime  @default(now())
+  decidedAt          DateTime?
+  plan               TaskPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  step               TaskStep  @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@index([planId, status])
+}
+
+model TaskHistoryEvent {
+  id           String    @id @default(uuid())
+  planId       String
+  stepId       String?
+  eventType    String
+  message      String
+  metadataJson String?
+  createdAt    DateTime  @default(now())
+  plan         TaskPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  step         TaskStep? @relation(fields: [stepId], references: [id], onDelete: SetNull)
+
+  @@index([planId, createdAt])
+}
+
+model PlatformModule {
+  id                String             @id
+  name              String
+  description       String
+  activeVersion     String
+  previousVersion   String?
+  enabled           Boolean            @default(false)
+  status            String             @default("INACTIVE")
+  sourceType        String             @default("FORGED")
+  moduleDir         String
+  configJson        String             @default("{}")
+  healthStatus      String             @default("UNKNOWN")
+  healthMessage     String?
+  lastHealthCheckAt DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  versions          ModuleVersion[]
+  permissions       ModulePermission[]
+  auditLogs         ModuleAuditLog[]
+}
+
+model ModuleVersion {
+  id                    String         @id @default(uuid())
+  moduleId              String
+  version               String
+  manifestJson          String
+  sourceCode            String?
+  testCode              String?
+  entryPoint            String
+  dependenciesJson      String         @default("{}")
+  configSchemaJson      String         @default("{}")
+  healthCheckConfigJson String         @default("{}")
+  isCurrent             Boolean        @default(false)
+  createdAt             DateTime       @default(now())
+  module                PlatformModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([moduleId, version])
+  @@index([moduleId, isCurrent])
+}
+
+model ModulePermission {
+  id               String         @id @default(uuid())
+  moduleId         String
+  permission       String
+  plainDescription String
+  status           String         @default("DENIED")
+  decidedBy        String         @default("owner")
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  module           PlatformModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([moduleId, permission])
+}
+
+model ModuleAuditLog {
+  id           String          @id @default(uuid())
+  moduleId     String?
+  eventType    String
+  message      String
+  metadataJson String?
+  createdAt    DateTime        @default(now())
+  module       PlatformModule? @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+
+  @@index([moduleId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model BrowserAllowlistDomain {
+  domain    String   @id
+  addedBy   String   @default("operator")
+  createdAt DateTime @default(now())
+}
+
+model BrowserSession {
+  id                 String          @id @default(uuid())
+  name               String
+  profileDir         String
+  status             String          @default("ACTIVE")
+  headless           Boolean         @default(true)
+  currentUrl         String?
+  currentTitle       String?
+  encryptedAuthState String?
+  authStateIv        String?
+  authStateTag       String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  closedAt           DateTime?
+  tasks              BrowserTask[]
+  actions            BrowserAction[]
+  events             BrowserEvent[]
+}
+
+model BrowserTask {
+  id           String            @id @default(uuid())
+  sessionId    String
+  instruction  String
+  targetUrl    String
+  objective    String
+  status       String            @default("PENDING")
+  planJson     String
+  summaryJson  String?
+  errorMessage String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  startedAt    DateTime?
+  completedAt  DateTime?
+  session      BrowserSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  actions      BrowserAction[]
+  approvals    BrowserApproval[]
+  events       BrowserEvent[]
+
+  @@index([sessionId, createdAt])
+}
+
+model BrowserAction {
+  id               String            @id @default(uuid())
+  taskId           String
+  sessionId        String
+  stepIndex        Int
+  actionType       String
+  target           String
+  reason           String
+  payloadJson      String            @default("{}")
+  status           String            @default("PENDING")
+  attempts         Int               @default(0)
+  maxAttempts      Int               @default(3)
+  requiresApproval Boolean           @default(false)
+  approvalReason   String?
+  screenshotPath   String?
+  resultJson       String?
+  errorMessage     String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  completedAt      DateTime?
+  task             BrowserTask       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  session          BrowserSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  approvals        BrowserApproval[]
+
+  @@index([taskId, stepIndex])
+}
+
+model BrowserApproval {
+  id           String        @id @default(uuid())
+  taskId       String
+  actionId     String
+  category     String
+  reason       String
+  previewJson  String        @default("{}")
+  status       String        @default("PENDING")
+  decisionNote String?
+  createdAt    DateTime      @default(now())
+  decidedAt    DateTime?
+  task         BrowserTask   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  action       BrowserAction @relation(fields: [actionId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, status])
+}
+
+model BrowserEvent {
+  id           String          @id @default(uuid())
+  taskId       String?
+  sessionId    String?
+  eventType    String
+  message      String
+  metadataJson String?
+  createdAt    DateTime        @default(now())
+  task         BrowserTask?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  session      BrowserSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@index([sessionId, createdAt])
+}
+
+model Company {
+  id              String       @id @default(uuid())
+  name            String
+  domain          String?      @unique
+  careerUrl       String?
+  industry        String?
+  location        String?
+  researchSummary String?
+  approvedForAuto Boolean      @default(false)
+  source          String       @default("manual")
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  positions       Position[]
+  jobPostings     JobPosting[]
+  contacts        Contact[]
+  emailThreads    EmailThread[]
+}
+
+model Position {
+  id            String       @id @default(uuid())
+  companyId     String
+  title         String
+  roleType      String
+  stackTagsJson String       @default("[]")
+  location      String
+  workMode      String       @default("ONSITE")
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobPostings   JobPosting[]
+}
+
+model JobPosting {
+  id                  String        @id @default(uuid())
+  companyId           String
+  positionId          String?
+  title               String
+  url                 String        @unique
+  source              String
+  location            String
+  roleType            String
+  description         String
+  requirementsJson    String        @default("{}")
+  compatibilityScore  Int?
+  scoreBreakdownJson  String?
+  recommendedResumeId String?
+  deadlineAt          DateTime?
+  status              String        @default("DISCOVERED")
+  discoveredAt        DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  company             Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  position            Position?     @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  applications        Application[]
+  coverLetters        CoverLetter[]
+
+  @@index([status, compatibilityScore])
+}
+
+model ResumeVersion {
+  id             String        @id @default(uuid())
+  name           String        @unique
+  targetRole     String
+  skillsJson     String        @default("[]")
+  experienceJson String        @default("[]")
+  projectsJson   String        @default("[]")
+  educationJson  String        @default("[]")
+  summary        String
+  filePath       String?
+  isDefault      Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  applications   Application[]
+}
+
+model CoverLetter {
+  id                String        @id @default(uuid())
+  jobPostingId      String
+  resumeVersionId   String?
+  content           String
+  groundedFactsJson String        @default("[]")
+  missingFactsJson  String        @default("[]")
+  status            String        @default("DRAFT")
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  jobPosting        JobPosting    @relation(fields: [jobPostingId], references: [id], onDelete: Cascade)
+  applications      Application[]
+}
+
+model Application {
+  id                  String             @id @default(uuid())
+  jobPostingId        String
+  resumeVersionId     String?
+  coverLetterId       String?
+  status              String             @default("DRAFT")
+  submittedAt         DateTime?
+  followUpDate        DateTime?
+  deadlineAt          DateTime?
+  formPrefillJson     String?
+  submissionProofJson String?
+  errorMessage        String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  jobPosting          JobPosting         @relation(fields: [jobPostingId], references: [id], onDelete: Cascade)
+  resumeVersion       ResumeVersion?     @relation(fields: [resumeVersionId], references: [id], onDelete: SetNull)
+  coverLetter         CoverLetter?       @relation(fields: [coverLetterId], references: [id], onDelete: SetNull)
+  approvals           OutreachApproval[]
+
+  @@index([status, createdAt])
+}
+
+model Contact {
+  id                 String        @id @default(uuid())
+  companyId          String
+  name               String?
+  roleTitle          String?
+  email              String
+  normalizedEmail    String        @unique
+  domain             String
+  sourceUrl          String
+  sourceType         String        @default("PUBLIC_CAREER_PAGE")
+  verificationStatus String        @default("UNVERIFIED")
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  company            Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  threads            EmailThread[]
+
+  @@index([domain])
+}
+
+model EmailThread {
+  id            String         @id @default(uuid())
+  gmailThreadId String?        @unique
+  contactId     String
+  companyId     String?
+  subject       String
+  status        String         @default("OPEN")
+  followUpAt    DateTime?
+  lastMessageAt DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  contact       Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  company       Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  messages      EmailMessage[]
+}
+
+model EmailMessage {
+  id                String             @id @default(uuid())
+  threadId          String
+  gmailMessageId    String?            @unique
+  direction         String
+  status            String             @default("DRAFT")
+  fromEmail         String?
+  toEmail           String
+  subject           String
+  bodyText          String
+  groundedFactsJson String             @default("[]")
+  missingFactsJson  String             @default("[]")
+  unsubscribeToken  String?
+  sentAt            DateTime?
+  receivedAt        DateTime?
+  errorMessage      String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  thread            EmailThread        @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  approvals         OutreachApproval[]
+
+  @@index([toEmail, status])
+}
+
+model SuppressionEntry {
+  id        String   @id @default(uuid())
+  email     String?  @unique
+  domain    String?  @unique
+  reason    String
+  source    String   @default("operator")
+  createdAt DateTime @default(now())
+}
+
+model AuthorizationRule {
+  id                     String   @id @default(uuid())
+  name                   String   @unique
+  actionType             String
+  enabled                Boolean  @default(false)
+  minScore               Int      @default(85)
+  requireApprovedCompany Boolean  @default(true)
+  requireVerifiedContact Boolean  @default(true)
+  maxPerDay              Int      @default(5)
+  allowedRoleTypesJson   String   @default("[\"INTERNSHIP\"]")
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model OutreachApproval {
+  id               String        @id @default(uuid())
+  actionType       String
+  applicationId    String?
+  emailMessageId   String?
+  status           String        @default("PENDING")
+  reason           String
+  policyReportJson String        @default("{}")
+  previewJson      String        @default("{}")
+  decisionNote     String?
+  createdAt        DateTime      @default(now())
+  decidedAt        DateTime?
+  application      Application?  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  emailMessage     EmailMessage? @relation(fields: [emailMessageId], references: [id], onDelete: Cascade)
+
+  @@index([status, actionType])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actor        String   @default("system")
+  actionType   String
+  entityType   String
+  entityId     String?
+  decision     String
+  message      String
+  metadataJson String?
+  createdAt    DateTime @default(now())
+
+  @@index([actionType, createdAt])
+}
+
+model ForgeProposal {
+  id                   String    @id @default(uuid())
+  prompt               String
+  status               String    @default("DRAFTED")
+  manifestJson         String
+  sourceCode           String
+  testCode             String
+  plainPermissionsJson String
+  sandboxReportJson    String?
+  dependencyCheckJson  String?
+  installedModuleId    String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  decidedAt            DateTime?
+}
+
+model ScheduledTask {
+  id              String    @id @default(uuid())
+  name            String
+  instruction     String
+  intervalMinutes Int       @default(60)
+  enabled         Boolean   @default(true)
+  lastRunAt       DateTime?
+  nextRunAt       DateTime
+  lastStatus      String?
+  lastError       String?
+  runCount        Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([enabled, nextRunAt])
+}

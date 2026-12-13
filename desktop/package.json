@@ -1,0 +1,99 @@
+{
+  "name": "ultron-desktop",
+  "version": "0.2.0",
+  "description": "ULTRON Personal Autonomous AI Desktop Shell (Electron)",
+  "author": "Ashwin Menon",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "pack": "electron-builder --dir --win",
+    "dist:win": "electron-builder --win",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "vitest": "^3.2.4"
+  },
+  "build": {
+    "appId": "com.ultron.personalai",
+    "productName": "ULTRON",
+    "afterPack": "./scripts/afterPack.cjs",
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../client/dist",
+        "to": "client/dist"
+      },
+      {
+        "from": "../server",
+        "to": "server",
+        "filter": [
+          "**/*",
+          "!.env",
+          "!data/**",
+          "!modules-store/**",
+          "!test/**",
+          "!test-e2e/**",
+          "!test-results/**",
+          "!node_modules/vitest/**",
+          "!node_modules/@vitest/**",
+          "!node_modules/@playwright/**"
+        ]
+      },
+      {
+        "from": "../voice-service",
+        "to": "voice-service",
+        "filter": [
+          "app/**",
+          "models/**",
+          "requirements.txt",
+          ".venv/**",
+          "!**/__pycache__/**",
+          "!**/.pytest_cache/**",
+          "!tests/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/ultron.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://updates.ultron.local/releases"
+      }
+    ]
+  }
+}

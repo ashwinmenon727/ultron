@@ -1,0 +1,18 @@
+{
+  "name": "ultron-personal-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A modular, local-first personal AI agent workspace",
+  "scripts": {
+    "dev": "concurrently -n SERVER,CLIENT -c red,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev:voice": "voice-service\\.venv\\Scripts\\python -m uvicorn app.main:app --app-dir voice-service --host 127.0.0.1 --port 4200",
+    "dev:all": "concurrently -n VOICE,SERVER,CLIENT -c yellow,red,cyan \"npm run dev:voice\" \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:desktop": "npm --prefix desktop start",
+    "build": "npm --prefix client run build",
+    "dist:win": "npm run build && npm --prefix desktop run dist:win",
+    "start": "npm --prefix server start"
+  },
+  "devDependencies": {"concurrently": "^9.1.2"}
+}

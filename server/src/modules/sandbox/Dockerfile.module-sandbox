@@ -1,0 +1,12 @@
+FROM node:20-alpine
+
+RUN addgroup -S sandbox && adduser -S sandbox -G sandbox
+WORKDIR /sandbox
+
+RUN npm install --no-audit --no-fund vitest@3.2.4
+
+RUN mkdir -p /sandbox/module /sandbox/data && chown -R sandbox:sandbox /sandbox
+USER sandbox
+
+ENV NODE_ENV=test
+CMD ["npx", "vitest", "run", "--root", "/sandbox/module"]
